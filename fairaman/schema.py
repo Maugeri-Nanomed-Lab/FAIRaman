@@ -37,7 +37,7 @@ NEXUS_SCHEMA = {
     "ENTRY": {
         "NX_class": "NXentry",
         "definition": "NXraman",
-        "fields": ["title", "experiment_type", "run_type", "start_time", "data_type"],
+        "fields": ["title", "raman_experiment_type", "run_type", "start_time", "data_type"],
         "subgroups": {
             "measurement": {
                 "NX_class": "NXcollection",

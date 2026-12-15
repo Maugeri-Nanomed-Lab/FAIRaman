@@ -23,3 +23,11 @@ dist/
 # Temporary files
 *.tmp
 *.log
+
+/*.h5
+OUTPUT/
+TEST/
+.pytest_cache/
+dist/
+*.egg-info/
+__pycache__/

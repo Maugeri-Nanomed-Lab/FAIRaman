@@ -128,17 +128,20 @@ def _write_nexus_structure(h5grp: h5py.Group, schema: dict, data_dict: dict,
                 elif val is not None and val != "":
                     _write_dataset(grp, field, val)
 
+def compute_file_hash(source_path, algorithm="sha256") -> str:
+    """Return the hash of a file (used when writing and when verifying)."""
+    h = hashlib.new(algorithm)
+    with open(source_path, "rb") as fh:
+        for block in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
 def add_content_hash(f, source_path, name="HASH", algorithm="sha256"):
     """Hash the original source file (.wdf or .txt) and store the result in the open HDF5 file."""
     if name in f:
         del f[name]                             # remove an older hash
 
-    h = hashlib.new(algorithm)
-    with open(source_path, "rb") as fh:
-        for blocco in iter(lambda: fh.read(1024 * 1024), b""):
-            h.update(blocco)
-
-    digest = h.hexdigest()
+    digest = compute_file_hash(source_path, algorithm)
     f.create_dataset(name, data=digest)
     return digest
 
@@ -207,8 +210,11 @@ def write_hdf5_nexus(out_path: Path, data: dict, metadata: dict) -> None:
 
     # Title defaults to the source filename for traceability
     title_path = "ENTRY.title"
-    if not flat_data.get(title_path):
-        flat_data[title_path] = data["filename"]
+    user_title = flat_data.get(title_path)
+    if user_title and user_title != data["filename"]:
+        print(f"[FAIRaman] WARNING: title '{user_title}' ignored; "
+              f"title is always the source filename.")
+    flat_data[title_path] = data["filename"]
 
     # start_time: auto-populated from WDF file creation date if not already set
     # Il file WDF viene creato durante l'acquisizione, quindi la sua data di

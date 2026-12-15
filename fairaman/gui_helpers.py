@@ -35,3 +35,32 @@ def _show_completion_report(
         "FAIRaman — Conversion complete",
         msg
     )
+
+def _confirm_match_report(report) -> bool:
+        
+        if not report.has_issues:
+            return True
+
+        msg = (
+            report.summary()
+            + "\n\nAmbiguous and unmatched files will be SKIPPED "
+            "(no sample metadata is assigned to them).\n"
+            "Fix the Excel file or the filenames and run again, "
+            "or continue with the files that matched.\n\nContinue?"
+        )
+        return messagebox.askyesno("FAIRaman — Check Excel filename matching", msg)
+
+def _confirm_core_report(report) -> bool:
+    """
+    Shows the validation-mode report (files with empty core fields) before
+    export. Returns True when nothing is missing or the user continues.
+    """
+    if not report.has_issues:
+        return True
+
+    msg = (
+        report.summary()
+        + "\n\nYou can fill these fields and run again, or continue; "
+        "the missing fields will be written as empty.\n\nContinue?"
+    )
+    return messagebox.askyesno("FAIRaman — Validation mode: missing core fields", msg)

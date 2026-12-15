@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 import pandas as pd
 import tkinter as tk
+import webbrowser
 from tkinter import filedialog, messagebox, ttk
 from pathlib import Path
 from fairaman.metadata_management import _guess_hdf5_mapping
@@ -342,6 +343,10 @@ def launch_gui() -> None:
     _cb(opt_row, "JSON metadata sidecar",         var_json).pack(side="left", padx=(0, 16))
     _cb(opt_row, "CSV spectral matrix",           var_csv).pack(side="left",  padx=(0, 16))
 
+        # Validation mode: check the core fields before export (off by default).
+    var_validate = tk.BooleanVar(value=False)
+    _cb(opt_row, "Validation mode (check core fields)", var_validate).pack(side="left", padx=(0, 16))
+
 
     help_lf = _lf(scroll_frame, "References")
     help_lf.pack(fill="x", padx=10, pady=8)
@@ -402,12 +407,12 @@ def launch_gui() -> None:
         if mode_var.get() == "wdf":
             run_conversion_wdf(
                 state, frames, var_hdf5, var_json, var_csv,
-                progress_var, progress_bar, root
+                progress_var, progress_bar, root, var_validate=var_validate
             )
         else: # Nomatter ascii or RiverD mode, use the same TXT pipeline
             run_conversion_txt(
                 state, frames, var_hdf5, var_json, var_csv,
-                progress_var, progress_bar, root
+                progress_var, progress_bar, root, var_validate=var_validate
             )
 
 
@@ -447,10 +452,11 @@ def _create_filterable_combobox(parent: tk.Widget, width: int = 60):
     popup    = None   
     listbox  = None
     _open    = [False]
+    _typed   = [False]
 
     def _filtered():
         q = var.get().lower().strip()
-        if not q or q == "do not map":
+        if not _typed[0] or not q or q == "do not map":
             return HDF5_FIELDS
         starts   = [f for f in HDF5_FIELDS if f.lower().startswith(q)]
         contains = [f for f in HDF5_FIELDS if q in f.lower() and f not in starts]
@@ -524,6 +530,7 @@ def _create_filterable_combobox(parent: tk.Widget, width: int = 60):
     def _close():
         nonlocal popup, listbox
         _open[0] = False
+        _typed[0] = False
         if popup:
             try: popup.destroy()
             except Exception: pass
@@ -570,11 +577,17 @@ def _create_filterable_combobox(parent: tk.Widget, width: int = 60):
                 listbox.see(idx)
             return "break"
         # Any other key: open and refresh
+        _typed[0] = True
         entry.after(10, lambda: (_open_popup() if not _open[0] else _refresh_list()))
 
+    def _on_click(event=None):
+        _typed[0] = False
+        entry.after(1, lambda: entry.select_range(0, "end"))
+        _open_popup()
+    
     entry.bind("<KeyPress>",    _on_key)
     entry.bind("<FocusOut>",    lambda e: entry.after(200, lambda: _close() if popup and not popup.focus_get() else None))
-    entry.bind("<Button-1>",    _open_popup)
+    entry.bind("<Button-1>",    _on_click)
     entry.bind("<MouseWheel>",  lambda e: "break")   # absorb — don't scroll page
     frame.bind("<MouseWheel>",  lambda e: "break")
 
@@ -647,6 +660,13 @@ def _show_ontology_help() -> None:
     hw = tk.Toplevel()
     hw.title("FAIRaman — Ontology Reference")
     hw.geometry("620x380")
+    spec_url = ("https://github.com/Maugeri-Nanomed-Lab/FAIRaman/"
+                "blob/main/metadata_spec.md")
+    btn_row = ttk.Frame(hw)
+    btn_row.pack(side="bottom", pady=10)
+    ttk.Button(btn_row, text="Open metadata specification",
+               command=lambda: webbrowser.open(spec_url)).pack(side="left", padx=5)
+    ttk.Button(btn_row, text="Close", command=hw.destroy).pack(side="left", padx=5)
 
     tf = ttk.Frame(hw)
     tf.pack(fill="both", expand=True, padx=10, pady=10)
@@ -658,13 +678,22 @@ def _show_ontology_help() -> None:
 
     content = (
         "═══ ONTOLOGY AND STANDARD REFERENCES ═══\n\n"
-        "Anatomical site (anatomical_site_cs):\n"
-        "  UBERON: https://www.ebi.ac.uk/ols/ontologies/uberon\n"
-        "  Format: UBERON:<numeric_id>  (e.g. UBERON:0000178 for blood)\n\n"
-        "Diagnosis coding (diagnosis_code / diagnosis_ontology):\n"
-        "  ICD-10:  https://icd.who.int/browse10/2019/en\n"
-        "  ICD-O-3: https://www.who.int/standards/classifications\n"
-        "  Format: ICD-10:<code>  (e.g. ICD-10:K50.0 for Crohn's disease)\n\n"
+        "The meaning and expected values of every metadata field are described\n"
+        "in the metadata specification (button below).\n\n"
+        "Anatomical site code (anatomical_site_code):\n"
+        "  Ontology identifier of the anatomical site, with prefix.\n"
+        "  Example: UBERON:0000178  (blood)\n"
+        "  Browse:  https://www.ebi.ac.uk/ols/ontologies/uberon\n\n"
+        "Anatomical ontology (anatomical_ontology):\n"
+        "  Ontology used for the anatomical site code.\n"
+        "  Example: UBERON\n\n"
+        "Diagnosis code (diagnosis_code):\n"
+        "  Machine-readable diagnosis code.\n"
+        "  Examples: C50  (breast cancer, ICD-10);  ORPHA:XXX\n"
+        "  ICD-10:  https://icd.who.int/browse10/2019/en\n\n"
+        "Diagnosis ontology (diagnosis_ontology):\n"
+        "  Classification system used for the diagnosis code.\n"
+        "  Examples: ICD-10;  ICD-O-3;  ORPHA\n\n"
         "Biobanking standard:\n"
         "  MIABIS v3: https://github.com/BBMRI-ERIC/miabis\n\n"
         "NeXus / NXraman:\n"
@@ -675,7 +704,7 @@ def _show_ontology_help() -> None:
     )
     tw.insert("1.0", content)
     tw.config(state="disabled")
-    ttk.Button(hw, text="Close", command=hw.destroy).pack(pady=10)
+    #ttk.Button(hw, text="Close", command=hw.destroy).pack(pady=10)
 
 def _show_completion_report(progress_var: tk.StringVar, success: int,
                             total: int, failed: list, out_dir: Path) -> None:
