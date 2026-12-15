@@ -10,6 +10,8 @@ FAIRaman converts Raman spectral data from Renishaw WDF or ASCII/CSV/TXT files i
 
 All metadata fields are written to the HDF5 output even when the corresponding input value is empty. This keeps all generated files structurally consistent and easier to compare, merge, validate or use in federated-learning workflows.
 
+For a quick start, see the [13 minimum recommended descriptors and worked example](MINIMUM_RECOMMENDED_METADATA.md).
+
 ---
 
 ## 1. How to provide metadata as input
@@ -36,9 +38,13 @@ run_type: map
 substrate: CaF2
 laser_wavelength: 785
 wavelength_units: nm
-power: 10
+laser_power: 10
 power_units: mW
 lens: 50x
+instrument_name: Renishaw inVia
+exposure_time: 5
+exposure_time_units: s
+accumulation_count: 3
 ```
 
 Rules:
@@ -87,9 +93,11 @@ Practical note: `governance_reference` is not a legal-base field. It points to t
 
 ## 4. `SAMPLE` — biological sample
 
-Use this section for the biological material analysed by Raman spectroscopy. It corresponds to the Study layer of the ISA model and is aligned with MIABIS terminology where possible.
+Each file describes the specimen measured in `ENTRY`. The `SAMPLE` group captures the aspects of an ISA Study that concern the origin, characteristics and preparation of that specimen. The experimental design shared by all specimens is outside the scope of this group. FAIRaman uses MIABIS terminology where possible.
 
 ### 4.1 Main sample identifier
+
+Within a study, use the same `sample_id` for repeated measurements of one specimen, even when each acquisition is saved in a separate file. Assign different sample identifiers to distinct specimens from the same donor and retain their common `donor_id`. When merging studies, check the project and identifier conventions before linking records.
 
 | Input key | HDF5 output path | Meaning | Example | Source / alignment |
 |---|---|---|---|---|
@@ -109,7 +117,7 @@ Use this section for the biological material analysed by Raman spectroscopy. It 
 | `anatomical_site_code` | `/SAMPLE/SAMPLE_INFO/anatomical_site_code` | Ontology identifier for the anatomical site. Include the prefix when possible. | `UBERON:0000310`; `UBERON:0000178` | UBERON / MIABIS-SAMPLE-05-03 |
 | `anatomical_ontology` | `/SAMPLE/SAMPLE_INFO/anatomical_ontology` | Ontology used for the anatomical-site code. | `UBERON` | MIABIS-SAMPLE-05-01 |
 | `storage_temperature` | `/SAMPLE/SAMPLE_INFO/storage_temperature` | Long-term storage temperature or storage class. | `-80 °C`; `-60 °C to -85 °C`; `room temperature` | SPREC / MIABIS-SAMPLE-03 |
-| `processing_method` | `/SAMPLE/SAMPLE_INFO/processing_method` | Pre-analytical method used to prepare the sample. | `Cryosectioning, 10 µm`; `Double centrifugation plasma preparation`; `SEC isolation of EVs` | Protocol metadata |
+| `processing_method` | `/SAMPLE/SAMPLE_INFO/processing_method` | Protocol used to prepare the starting material. See Section 4.4 for subsequent steps. | `OCT embedding` or `Double centrifugation to prepare plasma` | Protocol metadata |
 | `sample_creation_date` | `/SAMPLE/SAMPLE_INFO/sample_creation_date` | Date of original sample collection (ISO 8601). | `2026-06-26` | MIABIS-SAMPLE-04 |
 | `sample_notes` | `/SAMPLE/SAMPLE_INFO/sample_notes` | Free-text note for sample information not captured by structured fields. | `Adjacent normal tissue`; `Low-volume plasma sample` | Local metadata |
 
@@ -118,6 +126,8 @@ Practical note: `sample_type` should remain broad. Put the precise material in `
 ---
 
 ### 4.3 `SAMPLE_DONOR` — donor and diagnosis
+
+Before import, the authorised researcher responsible for the source data assigns or obtains the pseudonymised `donor_id`. The originating institution retains the re-identification key separately from FAIRaman. Never include the key in the spreadsheet, shared text file or exported metadata.
 
 Use this section only for pseudonymised donor-level information. Do not insert names, hospital numbers, tax codes, addresses or other direct identifiers.
 
@@ -136,12 +146,38 @@ Practical note: use `diagnosis_code` for the machine-readable diagnosis and `dia
 
 ### 4.4 `SAMPLE_EVENT` — sample-processing event
 
-Use this section for the event that links the biological sample to the analysed material. This may be collection, sectioning, EV isolation, thawing, staining-free preparation or another pre-analytical step.
+Use `processing_method` in `SAMPLE_INFO` for the protocol that produced the starting material. Use `event_description` in `SAMPLE_EVENT` for subsequent steps that prepared the material for Raman analysis. Agree on the starting material across the study so that all centres record comparable steps in the same fields.
 
 | Input key | HDF5 output path | Meaning | Example | Source / alignment |
 |---|---|---|---|---|
-| `event_date` | `/SAMPLE/SAMPLE_EVENT/event_date` | Date of the relevant sample event, preferably in ISO 8601 format. | `2026-06-26` | MIABIS Event |
-| `event_description` | `/SAMPLE/SAMPLE_EVENT/event_description` | Description of what happened to the sample before Raman analysis. | `Sectioned at 10 µm and mounted on CaF2`; `Plasma thawed and EVs isolated by ultracentrifugation` | MIABIS Event / protocol metadata |
+| `event_date` | `/SAMPLE/SAMPLE_EVENT/event_date` | Date of the event. For a sequence, use the date on which the preparation was completed. | `2026-06-26` | MIABIS Event |
+| `event_description` | `/SAMPLE/SAMPLE_EVENT/event_description` | Subsequent preparation steps in chronological order. | `Sectioned at 10 µm; mounted on CaF2` | MIABIS Event / protocol metadata |
+
+#### Recording multiple steps
+
+Separate steps within either text field with a semicolon (`;`). For steps performed on different days, prefix each step in `event_description` with its date in ISO 8601 format (`YYYY-MM-DD`). Keep a single date in `event_date`. Leave unknown dates blank or omit the corresponding date prefix.
+
+FAIRaman stores one `event_date` and one `event_description` per file. The semicolon is a reporting convention. The software preserves the text as entered and does not create separate event records or validate the dates of individual steps.
+
+**Breast tissue map.** OCT embedding prepares the tissue block. The subsequent event describes preparation of the section.
+
+```txt
+sample_type: Tissue
+detailed_sample_type: Frozen tissue
+processing_method: OCT embedding
+event_date: 2026-06-26
+event_description: Sectioned at 10 µm; mounted on CaF2
+```
+
+**Plasma-derived extracellular vesicles (EVs).** The initial centrifugation steps yield plasma. The subsequent steps describe isolation of the fraction analysed. The dates below are illustrative.
+
+```txt
+sample_type: Plasma
+detailed_sample_type: Extracellular vesicles
+processing_method: First centrifugation of blood; second centrifugation of the supernatant
+event_date: 2026-06-26
+event_description: 2026-06-25 Filtration; 2026-06-26 Ultracentrifugation
+```
 
 ---
 
@@ -154,7 +190,7 @@ Use this section for the individual Raman measurement. It corresponds to the Ass
 | Input key | HDF5 output path | Meaning | Example | Source / alignment |
 |---|---|---|---|---|
 | `title` | `/ENTRY/title` | Human-readable title of the acquisition. If not provided, FAIRaman may use the source filename. | `SB001-OCT-map-01` | NeXus / NXentry |
-| `raman_experiment_type` | `/ENTRY/raman_experiment_type` | Type of raman experiment. | `Raman spectroscopy` | NXraman |
+| `raman_experiment_type` | `/ENTRY/raman_experiment_type` | Type of Raman experiment. | `Raman spectroscopy` | NXraman |
 | `run_type` | `/ENTRY/run_type` | Acquisition mode. | `single`; `map`; `timeseries`; `point_coordinates` | Local / NXraman-facing |
 | `start_time` | `/ENTRY/start_time` | Date and time of acquisition. ISO 8601 is recommended. | `2026-06-26T14:30:00` | NeXus |
 | `data_type` | `/ENTRY/data_type` | Nature of the data. | `experimental`; `simulated`; `derived` | Data provenance |
@@ -165,7 +201,7 @@ Use this section for the individual Raman measurement. It corresponds to the Ass
 
 | Input key | HDF5 output path | Meaning | Example | Source / alignment |
 |---|---|---|---|---|
-| `exposure_time` | `/ENTRY/measurement/exposure_time` | Integration time of a single acquisition. | `1.2`; `10` | NeXus |
+| `exposure_time` | `/ENTRY/measurement/exposure_time` | Integration time per accumulation. | `1.2`; `10` | NeXus |
 | `exposure_time_units` | `/ENTRY/measurement/exposure_time_units` | Unit for exposure time. | `s`; `sec`; `ms` | NeXus units |
 | `substrate` | `/ENTRY/measurement/substrate` | Material on which the sample was measured. | `CaF2`; `quartz`; `glass`; `aluminium slide` | Experimental metadata |
 | `accumulation_count` | `/ENTRY/measurement/accumulation_count` | Number of accumulations co-added for each spectrum. | `15`; `32` | NeXus / Raman metadata |
@@ -190,7 +226,7 @@ Use this section for the individual Raman measurement. It corresponds to the Ass
 | `power_units` | `/ENTRY/instrument/laser/power_units` | Unit for laser power. | `mW`; `%` | NeXus units / local metadata |
 | `laser_filter` | `/ENTRY/instrument/laser/filter` | Neutral-density filter or fraction of nominal laser power transmitted to the sample. | `10%`; `100%`; `ND 1.0` | Raman metadata |
 
-Practical note: avoid mixing absolute power and percentage in the same field across a dataset. If the instrument reports laser power as percentage, use `laser_filter` or set `power_units: %` consistently.
+Prefer measured power at the sample in mW. If only a relative setting is available, record it in `laser_filter`. A filter percentage alone cannot establish power at the sample. For legacy data with percentages in `laser_power`, retain `power_units: %` and interpret these values as relative settings.
 
 ---
 
@@ -370,42 +406,37 @@ FAIRaman currently does not enforce strict controlled vocabularies for all field
 
 ## 9. Minimum recommended metadata
 
-FAIRaman does not require every field to be filled: a valid file can be created even when some metadata are missing, and empty fields are always written so that missing information stays visible.
+For newly acquired clinical Raman data, we recommend 13 descriptors. Together they link each acquisition to its project, specimen and donor and allow a reader to reconstruct the main acquisition conditions typically reported in the *Materials and Methods* section of a paper. Older datasets can still be converted when information is missing. Leave unverified values empty.
 
-For newly acquired data, we recommend completing at least the fields below. They correspond to the information usually reported in the Materials and Methods section of a Raman article, plus the identifiers needed to trace each measurement back to its project, sample and donor.
+See the [standalone minimum dataset guide](MINIMUM_RECOMMENDED_METADATA.md) for a copyable example. The values in the table are illustrative.
 
-| Information | HDF5 field |
-|---|---|
-| Project identifier | `PROJECT.project_id` |
-| Sample identifier | `SAMPLE.sample_id` |
-| Sample type | `SAMPLE.SAMPLE_INFO.sample_type` |
-| Donor identifier | `SAMPLE.SAMPLE_DONOR.donor_id` |
-| Diagnosis code | `SAMPLE.SAMPLE_DONOR.diagnosis_code` |
-| Raman experiment type | `ENTRY.raman_experiment_type` |
-| Instrument | `ENTRY.instrument.name` |
-| Excitation wavelength | `ENTRY.instrument.laser.wavelength` |
-| Lens | `ENTRY.instrument.optical_system.lens` |
-| Substrate | `ENTRY.measurement.substrate` |
-| Laser power **or** filter setting | `ENTRY.instrument.laser.power` / `ENTRY.instrument.laser.filter` |
-| Exposure time | `ENTRY.measurement.exposure_time` |
-| Number of accumulations | `ENTRY.measurement.accumulation_count` |
+| Descriptor | Input key | HDF5 path | Example |
+|---|---|---|---|
+| 1. Project identifier | `project_id` | `/PROJECT/project_id` | `DEMO-01` |
+| 2. Sample identifier | `sample_id` | `/SAMPLE/sample_id` | `S001` |
+| 3. Sample type | `sample_type` | `/SAMPLE/SAMPLE_INFO/sample_type` | `Tissue` |
+| 4. Donor identifier | `donor_id` | `/SAMPLE/SAMPLE_DONOR/donor_id` | `D001` |
+| 5. Diagnosis code | `diagnosis_code` | `/SAMPLE/SAMPLE_DONOR/diagnosis_code` | `C50.9` |
+| 6. Raman experiment type | `raman_experiment_type` | `/ENTRY/raman_experiment_type` | `Raman spectroscopy` |
+| 7. Instrument | `instrument_name` | `/ENTRY/instrument/name` | `Renishaw inVia` |
+| 8. Excitation wavelength | `laser_wavelength` | `/ENTRY/instrument/laser/wavelength` | `785` |
+| 9. Objective lens | `lens` | `/ENTRY/instrument/optical_system/lens` | `50x` |
+| 10. Substrate | `substrate` | `/ENTRY/measurement/substrate` | `CaF2` |
+| 11. Laser power or filter setting | `laser_power` or `laser_filter` | `/ENTRY/instrument/laser/power` or `/ENTRY/instrument/laser/filter` | `10` or `50%` |
+| 12. Exposure time | `exposure_time` | `/ENTRY/measurement/exposure_time` | `5` |
+| 13. Number of accumulations | `accumulation_count` | `/ENTRY/measurement/accumulation_count` | `3` |
 
-For WDF input, the excitation wavelength is read from the .wdf file when it is left empty.
+Record the diagnosis coding system in `diagnosis_ontology` and the relevant units in `wavelength_units`, `power_units` and `exposure_time_units`. These qualify the 13 descriptors. Prefer laser power measured at the sample. If only the filter setting is known, enter it in `laser_filter`. The two example values are alternatives and imply no conversion between mW and percent.
 
 ### Study-specific descriptors
 
-The minimum set should be adapted to each study. Examples:
-
-- **Tissue maps (e.g. breast tissue):** tissue preservation method (`SAMPLE.SAMPLE_INFO.detailed_sample_type`) and section thickness (`SAMPLE.SAMPLE_EVENT`).
-- **Extracellular vesicles:** biological fluid of origin (`SAMPLE.SAMPLE_INFO.sample_type`) and isolation method (`SAMPLE.SAMPLE_EVENT`), as both can affect the spectra.
-
-For multicentre or clinical validation studies, participating centres should agree on a common set of mandatory fields at the time of study design.
+For breast tissue maps, record the anatomical site, preservation method, embedding and section thickness. For plasma-derived EV spectra, specify the source fluid, fraction analysed, plasma preparation and isolation method. See Section 4.4 for both examples.
 
 ### Validation mode
 
-Tick **Validation mode (check core fields)** in the GUI to check, before export, that the minimum fields are filled for every file. Files with missing fields are listed, and you can fill them and run again, or continue (the missing fields are written as empty).
+Select **Validation mode (check core fields)** before export to identify files with missing entries. Either laser power or the filter setting satisfies the laser setting check. For WDF input, the check skips the wavelength because FAIRaman attempts to read it from the source file. Verify that the value is available after conversion.
 
-The checked fields are defined in `CORE_FIELDS` in `fairaman/metadata_management.py` and can be edited to match a study.
+The check reports missing values and allows export to continue. It does not verify scientific accuracy. For clinical validation or multicentre studies, agree in advance on mandatory fields, units and coding systems. The default checks are defined in `CORE_FIELDS` and `CORE_ALTERNATIVES` in [metadata_management.py](fairaman/metadata_management.py).
 
 ---
 
@@ -433,7 +464,7 @@ anatomical_site: Breast
 anatomical_site_code: UBERON:0000310
 anatomical_ontology: UBERON
 storage_temperature: -80 °C
-processing_method: OCT embedding and cryosectioning
+processing_method: OCT embedding
 sample_creation_date: 2026-06-26
 sample_notes: Unstained section mounted on CaF2
 
@@ -458,8 +489,6 @@ accumulation_count: 32
 instrument_name: Renishaw inVia
 laser_wavelength: 532
 wavelength_units: nm
-laser_power: 50
-power_units: %
 laser_filter: 50%
 lens: 50x
 ```
