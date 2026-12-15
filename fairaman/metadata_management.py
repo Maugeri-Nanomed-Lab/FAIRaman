@@ -16,6 +16,8 @@ import pandas as pd
 import unicodedata
 from fairaman.metadata import parse_txt_metadata
 from fairaman.schema import NEXUS_SCHEMA, flatten_schema
+from collections import Counter
+from dataclasses import dataclass, field
 
 HDF5_FIELDS = ["Do not map"] + flatten_schema(NEXUS_SCHEMA)
 
@@ -158,8 +160,9 @@ _METADATA_ALIASES_RAW = {
 
     # ── Entry / measurement ───────────────────────────────────────────────────
     "title": "ENTRY.title",
-    "experimenttype": "ENTRY.experiment_type",
-    "experiment_type": "ENTRY.experiment_type",
+    "experimenttype": "ENTRY.raman_experiment_type",
+    "experiment_type": "ENTRY.raman_experiment_type",
+    "raman_experiment_type": "ENTRY.raman_experiment_type",
     "runtype": "ENTRY.run_type",
     "run_type": "ENTRY.run_type",
     "starttime": "ENTRY.start_time",
@@ -289,70 +292,126 @@ def _build_hdf5_mapping_lookup() -> tuple[dict, dict]:
 _HDF5_FULL_LOOKUP, _HDF5_BASENAME_LOOKUP = _build_hdf5_mapping_lookup()
 
 def _normalise_stem(raw: str) -> str:
+    return _strip_ext(raw).lower()
 
-    """
-    Normalizes a raw filename from the Excel key column by converting it to
-    lowercase and removing its file extension, making it suitable for
-    dictionary lookup.
-
-    Only a single trailing file extension is removed (e.g., `"sample.wdf"` →
-    `"sample"`). More complex filename patterns are not handled, as they do
-    not occur in the standard Raman file naming convention.
-
-    Parameters
-    ----------
-    raw : str
-        Raw filename value from the key column in the Excel file.
-
-    Returns
-    -------
-    str
-        Lowercase filename stem with leading and trailing whitespace removed.
-    """
-
+def _strip_ext(raw) -> str:
     s = str(raw).strip()
     p = Path(s)
-    if p.suffix in _STRIP_EXTS:
+    if p.suffix.lower() in _STRIP_EXTS:
         s = p.stem
-    return s.lower()
+    return s
 
-def _get_excel_row(stem: str, excel_map: dict):
+def _strip_separators(s: str) -> str:
+    return re.sub(r"[_\- ]", "", s.lower())
 
-    """
-    Searches for the Excel metadata row corresponding to a given filename
-    (without its extension).
+def _excel_entries(excel_map) -> list:
+    if isinstance(excel_map, dict):
+        return [(f"key '{k}'", k, row) for k, row in excel_map.items()]
+    return list(excel_map or [])
 
-    The search is performed in two ways:
-        1) an exact comparison after converting all values to lowercase;
-        2) a more permissive comparison that ignores or normalizes separators
-        in the filename.
-
-    Each call prints detailed diagnostic information, making it easier to
-    understand how the match was found or why no match was found.
-
-    Returns the corresponding row as a dictionary, or `None` if no match
-    is found.
-    """
-
-    norm = stem.strip().lower()
-
-    if norm in excel_map:
-        print(f"[FAIRaman] Excel match: \'{stem}\' -> exact key \'{norm}\'")
-        return excel_map[norm]
-
-    norm_fuzzy = re.sub(r"[_\- ]", "", norm)
-    for key, row in excel_map.items():
-        key_fuzzy = re.sub(r"[_\- ]", "", key)
-        if key_fuzzy == norm_fuzzy:
-            print(f"[FAIRaman] Excel match (fuzzy): \'{stem}\' -> key \'{key}\'")
-            return row
-
-    print(
-        f"[FAIRaman] NO Excel match for \'{norm}\'. "
-        f"Available keys ({len(excel_map)}): {list(excel_map.keys())}"
+def _match_stem(stem: str, entries: list) -> tuple:
+    stem = str(stem).strip()
+    levels = (
+        ("exact",      lambda k: k == stem),
+        ("case",       lambda k: k.lower() == stem.lower()),
+        ("separators", lambda k: _strip_separators(k) == _strip_separators(stem)),
     )
-    return None
+    for level, same in levels:
+        found = [e for e in entries if same(_strip_ext(e[1]))]
+        if found:
+            return level, found
+    return None, []
 
+@dataclass
+class ExcelMatchReport:
+    assignments: dict = field(default_factory=dict)
+    match_level: dict = field(default_factory=dict)
+    ambiguous: dict = field(default_factory=dict)
+    unmatched_files: list = field(default_factory=list)
+    unmatched_rows: list = field(default_factory=list)
+    duplicate_keys: dict = field(default_factory=dict)
+
+    @property
+    def has_issues(self) -> bool:
+        return bool(self.ambiguous or self.unmatched_files
+                    or self.unmatched_rows or self.duplicate_keys)
+
+    def summary(self, max_items: int = 10) -> str:
+        def _block(title, items):
+            items = list(items)
+            if not items:
+                return []
+            lines = [f"{title} ({len(items)}):"]
+            lines += [f"  • {it}" for it in items[:max_items]]
+            if len(items) > max_items:
+                lines.append(f"  … and {len(items) - max_items} more")
+            return lines
+
+        fuzzy = [f"{s} -> {self.match_level[s]} match"
+                 for s in self.assignments if self.match_level.get(s) != "exact"]
+        lines = [f"Files matched to an Excel row: {len(self.assignments)}"]
+        lines += _block("AMBIGUOUS — no sample metadata assigned",
+                        [f"{s}: {', '.join(r)}" for s, r in self.ambiguous.items()])
+        lines += _block("Duplicate filename keys in Excel",
+                        [f"'{k}': {', '.join(r)}" for k, r in self.duplicate_keys.items()])
+        lines += _block("Files without an Excel row (will be skipped)", self.unmatched_files)
+        lines += _block("Excel rows not used by any file", self.unmatched_rows)
+        lines += _block("Non-exact matches (please check)", fuzzy)
+        return "\n".join(lines)
+
+def match_excel_rows(stems, excel_map) -> ExcelMatchReport:
+    entries = _excel_entries(excel_map)
+    report = ExcelMatchReport()
+
+    by_key: dict = {}
+    for label, raw, _ in entries:
+        by_key.setdefault(_normalise_stem(raw), []).append(label)
+    report.duplicate_keys = {k: v for k, v in by_key.items() if len(v) > 1}
+
+    stems = list(stems)
+    stem_count = Counter(stems)
+    hits: dict = {}
+    for stem in stems:
+        if stem_count[stem] > 1:
+            report.ambiguous[stem] = ["several input files share this name"]
+            continue
+        level, found = _match_stem(stem, entries)
+        if not found:
+            report.unmatched_files.append(stem)
+        elif len(found) > 1:
+            report.ambiguous[stem] = [e[0] for e in found]
+        else:
+            hits[stem] = (level, found[0])
+
+    users: dict = {}
+    for stem, (_, entry) in hits.items():
+        users.setdefault(entry[0], []).append(stem)
+
+    for stem, (level, entry) in hits.items():
+        shared = len(users[entry[0]]) > 1
+        if shared and level != "exact":
+            others = [s for s in users[entry[0]] if s != stem]
+            report.ambiguous[stem] = [f"{entry[0]} (also matched by {', '.join(others)})"]
+        else:
+            report.assignments[stem] = entry[2]
+            report.match_level[stem] = level
+
+    used = {hits[s][1][0] for s in report.assignments}
+    report.unmatched_rows = [e[0] for e in entries if e[0] not in used]
+    return report
+
+def _get_excel_row(stem: str, excel_map):
+    entries = _excel_entries(excel_map)
+    level, found = _match_stem(stem, entries)
+    if len(found) == 1:
+        print(f"[FAIRaman] Excel match ({level}): '{stem}' -> {found[0][0]}")
+        return found[0][2]
+    if found:
+        print(f"[FAIRaman] AMBIGUOUS Excel match for '{stem}': {[e[0] for e in found]} — no row assigned.")
+        return None
+    print(f"[FAIRaman] NO Excel match for '{stem}'. Available keys ({len(entries)}): {[e[1] for e in entries]}")
+    return None
+    
 def _load_metadata_sources(state: dict, frames: dict) -> tuple:
     """
     Loads and preprocesses metadata from the TXT and Excel files.
@@ -392,9 +451,9 @@ def _load_metadata_sources(state: dict, frames: dict) -> tuple:
     print(f"[FAIRaman] TXT metadata loaded: {len(txt_meta)} fields")
 
     excel_df: pd.DataFrame | None = None
-    excel_metadata_map: dict      = {}
     filename_col: str | None      = None
     empty_row: dict            = {}
+    excel_metadata_map: list      = []
 
     if state["paths"].get("excel"):
         try:
@@ -411,15 +470,17 @@ def _load_metadata_sources(state: dict, frames: dict) -> tuple:
                 f"filename key (normalised to lowercase stems)."
             )
 
-            for _, row in excel_df.iterrows():
-                norm_key = _normalise_stem(str(row[filename_col]))
-                if norm_key:
-                    excel_metadata_map[norm_key] = row.to_dict()
+            for idx, row in excel_df.iterrows():
+                raw = row[filename_col]
+                if pd.isna(raw) or not str(raw).strip():
+                    continue
+                raw = str(raw).strip()
+                label = f"row {idx + 2} ('{raw}')"
+                excel_metadata_map.append((label, raw, row.to_dict()))
 
-            print(
-                f"[FAIRaman] Excel metadata loaded: {len(excel_metadata_map)} rows "
-                f"(key column: '{filename_col}')"
-            )
+
+            n_rows = len(excel_metadata_map)
+            print(f"[FAIRaman] Excel metadata loaded: {n_rows} rows (key column: '{filename_col}')")
 
         except Exception as exc:
             print(f"[FAIRaman] WARNING: Could not load Excel file: {exc}")
@@ -486,10 +547,103 @@ def _assemble_flat_data(txt_meta: dict, excel_row: dict,
             if not hdf_path or hdf_path == "Do not map":
                 continue
             val = excel_row.get(src_key)
-            if val is not None and str(val).strip() != "":
+            if val is None or (pd.api.types.is_scalar(val) and pd.isna(val)):
+                continue
+            if str(val).strip() != "":
                 _append(hdf_path, val)
 
     return flat_data
+
+# ─────────────────────────────────────────────────────────────
+# VALIDATION MODE — MINIMUM RECOMMENDED FIELDS
+# ─────────────────────────────────────────────────────────────
+# Edit this dictionary to adapt the core set to a study.
+# Keys = HDF5 paths, values = labels shown in the report.
+CORE_FIELDS = {
+    "PROJECT.project_id":                      "project identifier",
+    "SAMPLE.sample_id":                        "sample identifier",
+    "SAMPLE.SAMPLE_INFO.sample_type":          "sample type",
+    "SAMPLE.SAMPLE_DONOR.donor_id":            "donor identifier",
+    "SAMPLE.SAMPLE_DONOR.diagnosis_code":      "diagnosis code",
+    "ENTRY.raman_experiment_type":             "Raman experiment type",
+    "ENTRY.instrument.name":                   "instrument",
+    "ENTRY.instrument.laser.wavelength":       "excitation wavelength",
+    "ENTRY.instrument.optical_system.lens":    "lens",
+    "ENTRY.measurement.substrate":             "substrate",
+    "ENTRY.instrument.laser.power":            "laser power or filter setting",
+    "ENTRY.measurement.exposure_time":         "exposure time",
+    "ENTRY.measurement.accumulation_count":    "number of accumulations",
+}
+
+# A core field also counts as filled when its alternative is filled
+# ("laser power OR filter setting").
+CORE_ALTERNATIVES = {
+    "ENTRY.instrument.laser.power": "ENTRY.instrument.laser.filter",
+}
+
+# Filled automatically from the .wdf file when empty, so not reported for WDF input.
+WDF_AUTO_FILLED = {"ENTRY.instrument.laser.wavelength"}
+
+_EMPTY_VALUES = {"", "nan", "none", "null"}
+
+
+def _is_empty(flat: dict, path: str) -> bool:
+    return str(flat.get(path, "")).strip().lower() in _EMPTY_VALUES
+
+
+@dataclass
+class CoreFieldReport:
+    """checked = number of files; missing = stem -> list of empty core paths."""
+    checked: int = 0
+    missing: dict = field(default_factory=dict)
+
+    @property
+    def has_issues(self) -> bool:
+        return bool(self.missing)
+
+    def summary(self, max_items: int = 10) -> str:
+        lines = [f"Validation mode: {self.checked} file(s) checked, "
+                 f"{len(self.missing)} with missing core fields."]
+        items = list(self.missing.items())
+        for stem, paths in items[:max_items]:
+            labels = ", ".join(CORE_FIELDS.get(p, p) for p in paths)
+            lines.append(f"  • {stem}: {labels}")
+        if len(items) > max_items:
+            lines.append(f"  … and {len(items) - max_items} more")
+        return "\n".join(lines)
+
+
+def check_core_fields(flat_by_stem: dict, auto_filled=()) -> CoreFieldReport:
+    """Reports, for every file, the core fields that are empty."""
+    report = CoreFieldReport(checked=len(flat_by_stem))
+    skip = set(auto_filled)
+    for stem, flat in flat_by_stem.items():
+        missing = []
+        for path in CORE_FIELDS:
+            if path in skip or not _is_empty(flat, path):
+                continue
+            alt = CORE_ALTERNATIVES.get(path)
+            if alt and not _is_empty(flat, alt):
+                continue
+            missing.append(path)
+        if missing:
+            report.missing[stem] = missing
+    return report
+
+
+def _flat_data_by_stem(stems, match_report, txt_meta: dict,
+                       empty_row: dict, frames: dict) -> dict:
+    """Flat metadata of every file to be converted (spectra are not read)."""
+    out = {}
+    for stem in stems:
+        if match_report is None:
+            row = empty_row
+        else:
+            row = match_report.assignments.get(stem)
+            if row is None:
+                continue
+        out[stem] = _assemble_flat_data(txt_meta, row, frames)
+    return out
 
 def _guess_hdf5_mapping(src_key: str) -> str:
     """

@@ -31,7 +31,7 @@ donor_sex: Female
 donor_age: 62
 diagnosis_code: C50
 diagnosis_ontology: ICD-10
-experiment_type: Raman spectroscopy
+raman_experiment_type: Raman spectroscopy
 run_type: map
 substrate: CaF2
 laser_wavelength: 785
@@ -110,7 +110,7 @@ Use this section for the biological material analysed by Raman spectroscopy. It 
 | `anatomical_ontology` | `/SAMPLE/SAMPLE_INFO/anatomical_ontology` | Ontology used for the anatomical-site code. | `UBERON` | MIABIS-SAMPLE-05-01 |
 | `storage_temperature` | `/SAMPLE/SAMPLE_INFO/storage_temperature` | Long-term storage temperature or storage class. | `-80 °C`; `-60 °C to -85 °C`; `room temperature` | SPREC / MIABIS-SAMPLE-03 |
 | `processing_method` | `/SAMPLE/SAMPLE_INFO/processing_method` | Pre-analytical method used to prepare the sample. | `Cryosectioning, 10 µm`; `Double centrifugation plasma preparation`; `SEC isolation of EVs` | Protocol metadata |
-| `sample_creation_date` | `/SAMPLE/SAMPLE_INFO/sample_creation_date` | Date of sample collection or creation, preferably in ISO 8601 format. | `2026-06-26` | MIABIS-SAMPLE-04 |
+| `sample_creation_date` | `/SAMPLE/SAMPLE_INFO/sample_creation_date` | Date of original sample collection (ISO 8601). | `2026-06-26` | MIABIS-SAMPLE-04 |
 | `sample_notes` | `/SAMPLE/SAMPLE_INFO/sample_notes` | Free-text note for sample information not captured by structured fields. | `Adjacent normal tissue`; `Low-volume plasma sample` | Local metadata |
 
 Practical note: `sample_type` should remain broad. Put the precise material in `detailed_sample_type`. For example, use `sample_type: Tissue` and `detailed_sample_type: Breast tissue OCT cryosection`.
@@ -126,7 +126,7 @@ Use this section only for pseudonymised donor-level information. Do not insert n
 | `donor_id` | `/SAMPLE/SAMPLE_DONOR/donor_id` | Pseudonymised persistent donor identifier. | `SB001`; `AD123` | MIABIS-DONOR-01 |
 | `donor_sex` | `/SAMPLE/SAMPLE_DONOR/donor_sex` | Sex of the donor. Prefer controlled values when possible. | `Female`; `Male`; `Unknown`; `Not applicable` | MIABIS-DONOR-02 |
 | `donor_age` | `/SAMPLE/SAMPLE_DONOR/donor_age` | Age at sample collection, in years. Use age range if exact age is not appropriate. | `62`; `60-65` | Clinical metadata |
-| `diagnosis_code` | `/SAMPLE/SAMPLE_DONOR/diagnosis_code` | Diagnosis code associated with the donor or sample. | `C50`; `G30`; `ORPHA:XXX` | ICD-10 / ORPHA |
+| `diagnosis_code` | `/SAMPLE/SAMPLE_DONOR/diagnosis_code` | Diagnosis code associated with the donor | `C50`; `G30`; `ORPHA:XXX` | ICD-10 / ORPHA |
 | `diagnosis_ontology` | `/SAMPLE/SAMPLE_DONOR/diagnosis_ontology` | Classification system used for the diagnosis code. | `ICD-10`; `ORPHA`; `ICD-9-CM` | Clinical terminology |
 | `diagnosis_notes` | `/SAMPLE/SAMPLE_DONOR/diagnosis_notes` | Free-text clinical context not captured by the structured code. | `Invasive ductal carcinoma`; `Healthy control` | Local metadata |
 
@@ -154,7 +154,7 @@ Use this section for the individual Raman measurement. It corresponds to the Ass
 | Input key | HDF5 output path | Meaning | Example | Source / alignment |
 |---|---|---|---|---|
 | `title` | `/ENTRY/title` | Human-readable title of the acquisition. If not provided, FAIRaman may use the source filename. | `SB001-OCT-map-01` | NeXus / NXentry |
-| `experiment_type` | `/ENTRY/experiment_type` | Type of experiment. | `Raman spectroscopy` | NXraman |
+| `raman_experiment_type` | `/ENTRY/raman_experiment_type` | Type of raman experiment. | `Raman spectroscopy` | NXraman |
 | `run_type` | `/ENTRY/run_type` | Acquisition mode. | `single`; `map`; `timeseries`; `point_coordinates` | Local / NXraman-facing |
 | `start_time` | `/ENTRY/start_time` | Date and time of acquisition. ISO 8601 is recommended. | `2026-06-26T14:30:00` | NeXus |
 | `data_type` | `/ENTRY/data_type` | Nature of the data. | `experimental`; `simulated`; `derived` | Data provenance |
@@ -186,7 +186,7 @@ Use this section for the individual Raman measurement. It corresponds to the Ass
 |---|---|---|---|---|
 | `laser_wavelength` | `/ENTRY/instrument/laser/wavelength` | Excitation wavelength of the Raman laser. | `532`; `633`; `785` | NXsource |
 | `wavelength_units` | `/ENTRY/instrument/laser/wavelength_units` | Unit for laser wavelength. | `nm` | NeXus units |
-| `laser_power` | `/ENTRY/instrument/laser/power` | Laser power at the source or sample, depending on local convention. Specify this convention in `sample_notes` or protocol documentation if needed. | `10`; `50` | NXsource / Raman metadata |
+| `laser_power` | `/ENTRY/instrument/laser/power` | Power of the laser source. | `10`; `50` | NXsource / Raman metadata |
 | `power_units` | `/ENTRY/instrument/laser/power_units` | Unit for laser power. | `mW`; `%` | NeXus units / local metadata |
 | `laser_filter` | `/ENTRY/instrument/laser/filter` | Neutral-density filter or fraction of nominal laser power transmitted to the sample. | `10%`; `100%`; `ND 1.0` | Raman metadata |
 
@@ -367,9 +367,51 @@ FAIRaman currently does not enforce strict controlled vocabularies for all field
 
 ---
 
-## 9. Minimal metadata template
 
-A minimal metadata file for a tissue Raman map may look like this:
+## 9. Minimum recommended metadata
+
+FAIRaman does not require every field to be filled: a valid file can be created even when some metadata are missing, and empty fields are always written so that missing information stays visible.
+
+For newly acquired data, we recommend completing at least the fields below. They correspond to the information usually reported in the Materials and Methods section of a Raman article, plus the identifiers needed to trace each measurement back to its project, sample and donor.
+
+| Information | HDF5 field |
+|---|---|
+| Project identifier | `PROJECT.project_id` |
+| Sample identifier | `SAMPLE.sample_id` |
+| Sample type | `SAMPLE.SAMPLE_INFO.sample_type` |
+| Donor identifier | `SAMPLE.SAMPLE_DONOR.donor_id` |
+| Diagnosis code | `SAMPLE.SAMPLE_DONOR.diagnosis_code` |
+| Raman experiment type | `ENTRY.raman_experiment_type` |
+| Instrument | `ENTRY.instrument.name` |
+| Excitation wavelength | `ENTRY.instrument.laser.wavelength` |
+| Lens | `ENTRY.instrument.optical_system.lens` |
+| Substrate | `ENTRY.measurement.substrate` |
+| Laser power **or** filter setting | `ENTRY.instrument.laser.power` / `ENTRY.instrument.laser.filter` |
+| Exposure time | `ENTRY.measurement.exposure_time` |
+| Number of accumulations | `ENTRY.measurement.accumulation_count` |
+
+For WDF input, the excitation wavelength is read from the .wdf file when it is left empty.
+
+### Study-specific descriptors
+
+The minimum set should be adapted to each study. Examples:
+
+- **Tissue maps (e.g. breast tissue):** tissue preservation method (`SAMPLE.SAMPLE_INFO.detailed_sample_type`) and section thickness (`SAMPLE.SAMPLE_EVENT`).
+- **Extracellular vesicles:** biological fluid of origin (`SAMPLE.SAMPLE_INFO.sample_type`) and isolation method (`SAMPLE.SAMPLE_EVENT`), as both can affect the spectra.
+
+For multicentre or clinical validation studies, participating centres should agree on a common set of mandatory fields at the time of study design.
+
+### Validation mode
+
+Tick **Validation mode (check core fields)** in the GUI to check, before export, that the minimum fields are filled for every file. Files with missing fields are listed, and you can fill them and run again, or continue (the missing fields are written as empty).
+
+The checked fields are defined in `CORE_FIELDS` in `fairaman/metadata_management.py` and can be edited to match a study.
+
+---
+
+## 10. Example metadata file
+
+A complete example metadata file for a tissue Raman map. The fields of the minimum recommended set (Section 9) should be filled; the others are optional.
 
 ```txt
 project_name: SpectraBREAST
@@ -405,8 +447,7 @@ diagnosis_notes: Breast carcinoma
 event_date: 2026-06-26
 event_description: Sectioned at 10 µm and mounted on CaF2 before Raman acquisition
 
-title: SB001-OCT-map-01
-experiment_type: Raman spectroscopy
+raman_experiment_type: Raman spectroscopy
 run_type: map
 start_time: 2026-06-26T14:30:00
 data_type: experimental
@@ -425,7 +466,7 @@ lens: 50x
 
 ---
 
-## 10. Minimal output reading guide
+## 11. Minimal output reading guide
 
 When opening a FAIRaman HDF5 file, the most important paths are:
 
@@ -462,7 +503,7 @@ Then:
 
 ---
 
-## 11. Privacy and governance warning
+## 12. Privacy and governance warning
 
 Do not include direct personal identifiers in FAIRaman metadata files. In particular, avoid:
 

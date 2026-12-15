@@ -10,11 +10,66 @@ from pathlib import Path
 
 import h5py
 import numpy as np
-
+import re
+import pandas as pd
+from fairaman.writers.hdf5_writer import compute_file_hash
 from fairaman import COORDINATE_MODE_REGULAR, COORDINATE_MODE_POINTS
+from fairaman.schema import NEXUS_SCHEMA, flatten_schema
 
 
-def verify_conversion(data: dict, h5_path: Path,
+def _count_source_rows(path: Path) -> tuple[int, int]:
+    """Count non-empty rows and fully numeric rows of a text file,
+    independently of the importer."""
+    n_lines = n_numeric = 0
+    with open(path, "r", encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            n_lines += 1
+            tokens = [t for t in re.split(r"[\s,;]+", line) if t]
+            try:
+                [float(t) for t in tokens]
+                n_numeric += 1
+            except ValueError:
+                pass
+    return n_lines, n_numeric
+
+
+def _check_against_source(f, data_grp, source_path: Path, rs_h5) -> list[str]:
+    """Checks that compare the HDF5 output with the original source file."""
+    issues = []
+
+    # 1. Checksum of the source file
+    if "HASH" in f:
+        stored = f["HASH"][()]
+        if isinstance(stored, bytes):
+            stored = stored.decode()
+        if compute_file_hash(source_path) != stored:
+            issues.append("stored checksum does not match the source file")
+    else:
+        issues.append("checksum of the source file is missing from the HDF5 output")
+
+    # 2. Raman shift axis must not contain repeated values
+    if rs_h5.size > 1 and np.unique(rs_h5).size != rs_h5.size:
+        issues.append("Raman shift axis contains repeated values "
+                      "(the file layout may have been misinterpreted)")
+
+    # 3. Text files: number of data rows in the source file
+    if source_path.suffix.lower() in (".txt", ".csv", ".dat"):
+        n_lines, n_numeric = _count_source_rows(source_path)
+        if n_lines - n_numeric > 1:
+            issues.append(f"source file contains {n_lines - n_numeric - 1} "
+                          f"non-numeric rows besides the header")
+        n_wn = rs_h5.size
+        n_spec = int(data_grp.attrs.get("spectral_count", -1))
+        if n_numeric not in (n_wn, n_spec * n_wn, n_spec):
+            issues.append(f"source file has {n_numeric} data rows, which does not "
+                          f"match the HDF5 output ({n_spec} spectra x {n_wn} values)")
+    return issues
+
+
+def verify_conversion(data: dict, h5_path: Path, source_path: Path = None,
                        rtol: float = 1e-6, atol: float = 1e-9) -> tuple[bool, list[str]]:
     """
     Compare the spectral data just written to `h5_path` against the original
@@ -112,7 +167,82 @@ def verify_conversion(data: dict, h5_path: Path,
                     elif not np.array_equal(wl_h5, wl_orig):
                         issues.append("white_light image pixel data differs from original")
 
+                        # ── Checks against the original source file ───────────────────
+            if source_path is not None:
+                issues += _check_against_source(f, data_grp, Path(source_path), rs_h5)
+
     except Exception as exc:
         issues.append(f"Validation could not be completed: {exc}")
+
+    return (len(issues) == 0, issues)
+
+# ── Sample / project metadata check ──────────────────────────
+
+def _stored_text(value) -> str:
+    """Return a value read from the HDF5 file as stripped text."""
+    if isinstance(value, bytes):
+        value = value.decode("utf-8")
+    elif isinstance(value, np.generic):
+        value = value.item()
+    return str(value).strip()
+
+
+def _same_value(stored: str, expected: str) -> bool:
+    """Compare as text; if both are numbers, compare as numbers."""
+    if stored == expected:
+        return True
+    try:
+        return float(stored) == float(expected)
+    except ValueError:
+        return False
+
+def verify_metadata(h5_path: Path, flat_data: dict,
+                    excel_row: dict | None = None,
+                    excel_mapping: dict | None = None) -> tuple[bool, list[str]]:
+    """Check the metadata written to h5_path against the assembled
+    metadata and the matched Excel row."""
+    issues: list[str] = []
+    excel_row = excel_row or {}
+    excel_mapping = excel_mapping or {}
+
+    try:
+        with h5py.File(h5_path, "r") as f:
+
+            def _read(path: str):
+                h5_key = path.replace(".", "/")
+                if h5_key not in f:
+                    return None
+                return _stored_text(f[h5_key][()])
+
+            # 1. File content equals the assembled metadata
+            for path in flatten_schema(NEXUS_SCHEMA):
+                stored = _read(path)
+                if stored is None:
+                    issues.append(f"{path}: field missing in HDF5 file")
+                    continue
+                val = flat_data.get(path)
+                expected = "" if val is None else str(val).strip()
+                if not _same_value(stored, expected):
+                    issues.append(f"{path}: HDF5='{stored}' expected='{expected}'")
+
+            # 2. File content contains the values of the matched Excel row
+            for column, path in excel_mapping.items():
+                if not path or path == "Do not map":
+                    continue
+                val = excel_row.get(column)
+                if val is None or (pd.api.types.is_scalar(val) and pd.isna(val)):
+                    continue
+                expected = str(val).strip()
+                if not expected:
+                    continue
+                stored = _read(path)
+                if stored is None or expected not in stored:
+                    issues.append(
+                        f"Excel column '{column}' -> {path}: "
+                        f"HDF5='{stored}' Excel='{expected}'"
+                    )
+
+    except Exception as exc:
+        issues.append(f"Metadata check could not be completed: {exc}")
 
     return (len(issues) == 0, issues)

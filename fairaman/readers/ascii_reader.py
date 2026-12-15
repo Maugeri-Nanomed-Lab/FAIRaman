@@ -364,7 +364,19 @@ def _process_txt_spectrum_inner(txt_path: Path) -> dict:
                 coordinate_source="ASCII x/y columns + Raman-shift header",
             )
 
-    # Da qui in avanti usiamo solo righe completamente numeriche.
+    # Reject files with non-numeric or missing values (except a header row)
+    df_nonempty = df_num.dropna(how="all")
+    bad_rows = [i for i in df_nonempty.index[df_nonempty.isna().any(axis=1)]
+                if i != df_nonempty.index[0]]
+    if bad_rows:
+        raw = df_raw.loc[bad_rows[:10]].astype(str).agg(" ".join, axis=1)
+        rows = "; ".join(f"row {i + 1}: '{txt}'" for i, txt in raw.items())
+        raise ValueError(
+            f"'{txt_path.name}' contains non-numeric or missing values "
+            f"({rows}). Please correct the file and convert it again."
+        )
+    
+    # From now on, we will use only rows that are entirely numeric.
     df_clean = df_num.dropna(how="all").dropna(axis=0, how="any")
 
     if df_clean.empty:
@@ -381,7 +393,7 @@ def _process_txt_spectrum_inner(txt_path: Path) -> dict:
         )
 
     # ── CASE 3: long spatial format x | y | raman_shift | intensity ───────────
-    # Esempio:
+    # Example:
     #   x,y,raman_shift,intensity
     #   0,0,800,10
     #   0,0,801,11
@@ -398,7 +410,7 @@ def _process_txt_spectrum_inner(txt_path: Path) -> dict:
         n_wavenumbers = np.unique(wn_col).size
 
         looks_like_long_spatial = (
-            n_points > 1
+            n_points >= 1
             and n_wavenumbers > 1
             and n_points * n_wavenumbers == arr.shape[0]
         )
