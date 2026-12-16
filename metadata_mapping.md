@@ -73,7 +73,7 @@ This table mirrors `_METADATA_ALIASES_RAW` in `fairaman/metadata_management.py`.
 | `collection_date`, `event_date` | `SAMPLE.SAMPLE_EVENT.event_date` |
 | `event_description` | `SAMPLE.SAMPLE_EVENT.event_description` |
 | `title` | `ENTRY.title` |
-| `experiment_type` | `ENTRY.experiment_type` |
+| `raman_experiment_type` | `ENTRY.raman_experiment_type` | The input column `experiment_type` is still accepted as an alias and is mapped to `raman_experiment_type`. |
 | `run_type` | `ENTRY.run_type` |
 | `start_time` | `ENTRY.start_time` |
 | `data_type` | `ENTRY.data_type` |
