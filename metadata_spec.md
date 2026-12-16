@@ -189,7 +189,7 @@ Use this section for the individual Raman measurement. It corresponds to the Ass
 
 | Input key | HDF5 output path | Meaning | Example | Source / alignment |
 |---|---|---|---|---|
-| `title` | `/ENTRY/title` | Human-readable title of the acquisition. If not provided, FAIRaman may use the source filename. | `SB001-OCT-map-01` | NeXus / NXentry |
+| `title` | `/ENTRY/title` | Human-readable title of the acquisition. Always set automatically to the original input filename; any user-provided title is ignored. | `SB001-OCT-map-01.wdf` | NeXus / NXentry |
 | `raman_experiment_type` | `/ENTRY/raman_experiment_type` | Type of Raman experiment. | `Raman spectroscopy` | NXraman |
 | `run_type` | `/ENTRY/run_type` | Acquisition mode. | `single`; `map`; `timeseries`; `point_coordinates` | Local / NXraman-facing |
 | `start_time` | `/ENTRY/start_time` | Date and time of acquisition. ISO 8601 is recommended. | `2026-06-26T14:30:00` | NeXus |

@@ -445,7 +445,7 @@ FAIRaman.h5
 │
 └── ENTRY  (NXentry; definition = NXraman)
     ├── title
-    ├── experiment_type
+    ├── raman_experiment_type
     ├── run_type
     ├── start_time
     ├── data_type

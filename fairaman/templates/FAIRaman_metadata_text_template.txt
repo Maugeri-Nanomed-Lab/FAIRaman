@@ -76,7 +76,7 @@ keywords:
 ################################################################################
 
 # [M] Type of experiment, per the NXraman application definition
-experiment_type: 
+raman_experiment_type: 
 
 # [R] Acquisition mode of the measurement
 #     Allowed values: single | map | timeseries
